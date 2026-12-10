@@ -1,7 +1,8 @@
 # Raceline tool: context for development
 
 A browser tool for drawing and editing racelines for an F1TENTH car (pure pursuit) on a ROS map, shaping the
-velocity profile and exporting the CSV the car reads. User docs: `README.md` (keep it in sync with features).
+velocity profile and exporting the CSV the car reads. User docs: `README.md`: short and for users only
+(what you can do, controls, things to know, WIP); all technical detail belongs here. Keep both in sync with features.
 Repo: `nino192/Roboracer-raceline-tool`, branch `main`.
 
 ## Hard rules
@@ -80,11 +81,37 @@ The map (`RT.state.map`: res, ox, oy, yaw, w, h, canvas, yaml) is not part of un
   before the start. Starting tool is Add (empty map is clicked to place points).
 - **Load map = folder picker** (`webkitdirectory`): the page cannot open the yaml's `image:` path itself.
   Lists every yaml with `image:` + `resolution:` whose image is in the folder; non-map yaml are ignored.
-- **Plugins** (`RT.optimizers.register`): `{id, name, help, details, params: [{key, label, default, min, max,
-  step, help}], run(ctx, params) -> {points?, profile?, summary?}}`, ctx = `{project copy, dense, selected}`.
-  The sidebar form, "How it works" and the result summary are generated from these fields.
 - Sidebar sections are `<details class="box">`, open/closed state in localStorage `raceline-tool:panels`.
   Autosave key: `raceline-tool:autosave`.
+
+## Optimizer plugins
+
+One file in `js/optimizers/`, plus a `<script>` tag in `index.html` after `registry.js` (and in `tests.html`
+to test it):
+
+```js
+RT.optimizers.register({
+  id: 'my_optimizer',
+  name: 'My optimizer',
+  help: 'One line shown under the name.',
+  details: 'Longer explanation, shown under "How it works" (plain text, new lines kept).',
+  params: [{ key: 'v_max', label: 'v max [m/s]', default: 4, min: 0, max: 20, step: 0.1,
+             help: 'tooltip of the input' }],
+  run: function (ctx, params) {
+    // ctx.project  deep copy of {points, profile, raw, settings}
+    // ctx.dense    RT.geometry.sample() of the spline: x, y, k (curvature), s (arc length), L (lap length), segStart
+    // ctx.selected indices of the selected control points
+    return { points: [[x, y], ...], profile: { knots: [[u, v], ...], vMin: null, vMax: null },  // each optional
+             summary: 'text shown under the Run button after a run' };
+  }
+});
+```
+
+The sidebar form, "How it works" and the summary are generated from these fields; the result is applied as one
+undoable step (`runOptimizer` in `app.js`). Throw an `Error` for user-facing problems (shown in the sidebar).
+External optimizers (e.g. Python, until real support exists): read a saved project `.json`
+(`{format: 'raceline-tool', version: 1, project, map}`), change `project.points` / `project.profile`, write it
+back, open it in the tool.
 
 ## Testing
 
@@ -103,7 +130,8 @@ The map (`RT.state.map`: res, ox, oy, yaw, w, h, canvas, yaml) is not part of un
 ## Working with the user
 
 - When the user only asks *why* / *how*, explain; do not change files.
-- README: plain language; the WIP section is grouped (Drivability checks, Editing, Infra).
+- README: brief, plain language, for users; the WIP section is grouped (Capabilities, Editing, Infra) and is
+  the user's list: add or reword items only when asked.
 - Ask before pushing to GitHub.
 
 ## Planned (see README "WIP")
