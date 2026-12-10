@@ -171,9 +171,18 @@
   function exportCsv() {
     var e = exportRows(), name = $('expName').value.trim() || 'raceline.csv';
     if (!/\.csv$/i.test(name)) name += '.csv';
-    RT.csv.download(name, RT.csv.format(e.rows, e.withV));
-    say('exported ' + e.rows.length + ' points (' + (e.withV ? 'x, y, v' : 'x, y') + ') to ' + name, 'ok');
+    var what = e.rows.length + ' points (' + (e.withV ? 'x, y, v' : 'x, y') + ')';
+    RT.csv.save(name, RT.csv.format(e.rows, e.withV)).then(function (r) { saved(r, what); })
+      .catch(function (err) { say(err.message, 'err'); });
   }
+
+  // Message after saving a file; for downloads, where it went and how to choose the folder.
+  function saved(r, what) {
+    if (!r) { say('not saved (cancelled)'); return; }
+    if (r.picked) say('saved ' + what + ' as ' + r.name, 'ok');
+    else say('downloaded ' + what + ' as ' + r.name + ' to your Downloads folder. ' + WHERE_HINT, 'ok');
+  }
+  var WHERE_HINT = 'To choose the folder each time: Firefox Settings → General → Downloads → "Always ask you where to save files".';
 
   var optInputs = {};   // optimizer id -> its parameter inputs in the sidebar
   function readParams(opt, inputs) {
@@ -255,8 +264,8 @@
 
   function saveProject() {
     var name = (S.map ? S.map.name : 'raceline') + '_raceline_project.json';
-    RT.csv.download(name, RT.projectfile.toJSON(S), 'application/json');
-    say('saved ' + name, 'ok');
+    RT.csv.save(name, RT.projectfile.toJSON(S), 'application/json').then(function (r) { saved(r, 'project'); })
+      .catch(function (err) { say(err.message, 'err'); });
   }
 
   function routeFiles(files) {
@@ -500,6 +509,10 @@
       saveTimer = setTimeout(function () { RT.projectfile.autosave(S); }, 500);
     }
   });
+
+  $('expWhere').textContent = RT.csv.canPickLocation()
+    ? 'You choose the folder when you export.'
+    : 'Exports go to your Downloads folder. ' + WHERE_HINT;
 
   buildOptimizerForms();
   mapView.resize();

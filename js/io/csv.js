@@ -36,5 +36,34 @@ RT.csv = (function () {
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
 
-  return { parse: parse, format: format, download: download };
+  // Save with a "Save as" dialog where the browser supports it (Chrome / Edge: File System Access API), starting in
+  // the folder used last time; otherwise a normal download (Firefox: where it goes is the browser's setting).
+  // Resolves to {name, picked: true} after a dialog, {name, picked: false} after a download, null if cancelled.
+  var lastHandle = null;
+  function canPickLocation() { return typeof window.showSaveFilePicker === 'function'; }
+
+  function save(filename, text, type) {
+    type = type || 'text/csv';
+    if (!canPickLocation()) {
+      download(filename, text, type);
+      return Promise.resolve({ name: filename, picked: false });
+    }
+    var ext = (filename.match(/\.[^.]+$/) || ['.csv'])[0], accept = {};
+    accept[type] = [ext];
+    var opts = { suggestedName: filename, types: [{ description: ext.slice(1).toUpperCase() + ' file', accept: accept }] };
+    if (lastHandle) opts.startIn = lastHandle;
+    return window.showSaveFilePicker(opts).then(function (handle) {
+      return handle.createWritable().then(function (w) {
+        return w.write(text).then(function () { return w.close(); });
+      }).then(function () {
+        lastHandle = handle;
+        return { name: handle.name, picked: true };
+      });
+    }).catch(function (e) {
+      if (e && e.name === 'AbortError') return null;   // dialog cancelled
+      throw e;
+    });
+  }
+
+  return { parse: parse, format: format, download: download, save: save, canPickLocation: canPickLocation };
 })();

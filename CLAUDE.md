@@ -29,7 +29,8 @@ js/core/geometry.js     sample() dense samples every 1 cm: x, y, k (signed curva
 js/core/profile.js      velocity knots [[u, v]], u = lap fraction 0..1; evalAt (linear, wraps), setSegment, shift, reverse
 js/core/fit.js          raw points -> control points (averages per N m), firstLap()
 js/io/mapfile.js        map yaml parser, PGM P5/P2, png via Image, pixel <-> map frame, scanFolder() for the folder picker
-js/io/csv.js            parse / format / download
+js/io/csv.js            parse / format / download; save() = save dialog (showSaveFilePicker, Chrome/Edge only,
+                        remembers the last folder) or a download (Firefox); used for CSV export and Save project
 js/io/project.js        project .json (incl. map image as PNG data URL), localStorage autosave
 js/model/state.js       RT.state: project, map, undo/redo (JSON snapshots, limit 200), derived() cached spline + samples
 js/optimizers/          registry.js + one file per optimizer (currently speed_from_curvature.js)

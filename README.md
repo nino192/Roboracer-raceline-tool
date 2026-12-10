@@ -11,9 +11,9 @@ xdg-open index.html
 
 ## Workflow
 
-1. **File ▸ Load map…** — pick your maps folder (e.g. `PAS-vjezbe-pokazno/maps`), then choose a map in the sidebar.
+1. **File ▸ Load map…** — pick your maps folder (with .pgm and .yaml file), then choose a map in the sidebar.
 2. **Edit mode** to clean up a recorded line (**File ▸ Import CSV…**), or **Generate mode** to draw one.
-3. **Export CSV** into `racelines/` and set it as `waypoints_path` on the car.
+3. **Export CSV** into folder of your choice.
 
 The browser may ask to confirm "upload" when you pick the folder: nothing leaves your computer.
 Files can also be dropped onto the window. Your work is autosaved; **File ▸ Save project** keeps it in a file.
@@ -23,20 +23,20 @@ Files can also be dropped onto the window. Your work is autosaved; **File ▸ Sa
 Works on the recorded points as they are.
 
 - **Keep first lap** drops the drive-in and everything after the lap closes
-- **Reverse direction**: the car follows the file order
+- **Reverse direction**: reverses ordering of the waypoints
 - **Generate spline →** turns the points into a smooth line (one control point per 0.5 m)
 
 ## Generate mode
 
 A smooth closed line through the control points. Big point = start, arrow = driving direction, colour = speed.
 
-- tools: **Move**, **Add** (click on the line to insert), **Delete**
+- tools: **Move**, **Add**, **Delete**
 - **Velocity profile**: a constant speed, or drag the knots in the chart below the map
-- **Segment velocity**: select 2+ points and give that stretch its own speed (constant, ramp, scaled, from curvature)
+- **Segment velocity**: select 2+ points and give that stretch its own speed
 - **Optimizers**: *Speed from curvature* sets the speed from the corners and the grip, acceleration and braking
-  limits; *How it works* explains it
+  limits
 
-## Controls
+## Controls and shortcuts
 
 | To | Do |
 |---|---|
@@ -49,12 +49,11 @@ A smooth closed line through the control points. Big point = start, arrow = driv
 | tools (Generate) | 1 Move, 2 Add, 3 Delete |
 | velocity chart | drag a knot, double-click adds, right-click deletes |
 
-## Things to know
+## Export
 
-- **Export with velocity.** The `pure_pursuit` currently on the car crashes on files without a speed column.
-- **Same map, same frame.** A recording from wheel odometry or from a different map will not line up, here or
-  on the car.
-- Racelines are closed loops; pure pursuit continues from the last point to the first.
+- **Export with velocity.** Export path with or without a velocity profile.
+- **Where exports go.** Chrome / Edge open a save dialog. Firefox saves to Downloads; to pick the folder each
+  time, turn on Settings → General → Downloads → "Always ask you where to save files".
 
 Developing the tool (architecture, plugins, tests): see `CLAUDE.md`.
 
