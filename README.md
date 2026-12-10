@@ -121,3 +121,27 @@ RT.optimizers.register({
 The sidebar form is generated from `params`; the result is applied as one undoable step. Heavier optimizers
 (e.g. minimum curvature within the track borders) can also run outside the browser: read a saved project
 `.json`, change `project.points` / `project.profile`, write it back and open it again.
+
+## WIP
+
+### Capabilities
+
+- **Steering limit check.** The car cannot turn tighter than R_min = wheelbase / tan(max steering)
+  (F1TENTH wheelbase 0.33 m and `steering_limit` 25° give about 0.71 m). Settings for wheelbase and steering limit;
+  stretches of the line tighter than R_min are marked on the map and in the chart.
+- **Wall clearance.** Distance from the line to the walls, computed from the map; warn where the line comes closer
+  than half the car width plus a safety margin.
+- **Different curvature options.** More ways to shape the line than the current interpolating spline (for example
+  Bezier segments with handles, or a smoothing spline that passes near the points instead of through them).
+
+### Editing
+
+- **Locking points.** Lock control points so a box selection, move or delete leaves them alone.
+- **Measure tool.** Distance between two points on the map, and the radius through three.
+
+### Infra
+
+- **Plugins in other languages (e.g. Python).** Optimizers should also be writable outside JavaScript and loaded
+  into the tool, so existing Python code (numpy / scipy, e.g. a minimum-curvature solver) can be used directly.
+  Not implemented yet; today the only way is the round trip through a saved project `.json` described above.
+- **A standalone app.** Package the tool as a desktop application instead of a page opened in the browser.
