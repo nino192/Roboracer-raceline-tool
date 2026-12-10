@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Raceline tool</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <strong>Raceline tool</strong>
+  <div class="menu">
+    <button class="menubtn">File ▾</button>
+    <div class="menulist">
+      <button id="btnMap" title="Pick a folder with maps (e.g. PAS-vjezbe-pokazno/maps), then choose a map">Load map…</button>
+      <button id="btnCsv" title="Raceline CSV (x, y or x, y, v), opens in Edit mode">Import CSV…</button>
+      <hr>
+      <button id="btnOpen" title="Open a saved project (.json)">Open project…</button>
+      <button id="btnSave" title="Save points, velocity profile and map in one .json file">Save project</button>
+      <hr>
+      <button id="btnNew" title="Start over (map is kept)">New</button>
+    </div>
+  </div>
+  <div class="menu">
+    <button class="menubtn">Actions ▾</button>
+    <div class="menulist">
+      <button id="btnUndo">Undo <kbd>Ctrl+Z</kbd></button>
+      <button id="btnRedo">Redo <kbd>Ctrl+Y</kbd></button>
+      <hr>
+      <button id="btnFit">Fit view <kbd>F</kbd></button>
+    </div>
+  </div>
+  <span class="sep"></span>
+  <span class="seg">
+    <button id="modeEdit" title="Edit the points of an imported raceline">Edit</button>
+    <button id="modeGen" title="Spline through control points, velocity profile, optimizers">Generate</button>
+  </span>
+</header>
+
+<main>
+  <section id="views">
+    <canvas id="map"></canvas>
+    <canvas id="profile"></canvas>
+  </section>
+
+  <aside>
+    <details class="box" id="boxMap" open>
+      <summary>Map</summary>
+      <div class="row" id="rowMapSelect" style="display:none"><select id="mapSelect"></select></div>
+      <div id="mapInfo" class="info">no map loaded</div>
+    </details>
+
+    <details class="box" id="panelEdit" open>
+      <summary>Edit: recorded points</summary>
+      <div id="editInfo" class="info"></div>
+      <div class="row"><button id="btnLap">Keep first lap</button> within <input id="lapTol" type="number" step="0.05" min="0.01"> m</div>
+      <div class="row">
+        <button id="btnDelSel">Delete selected</button>
+        <button id="btnSelAll">Select all</button>
+        <button id="btnRevRaw">Reverse direction</button>
+      </div>
+      <div class="hint">Click a point to select it, drag on the empty map for a box (Shift/Ctrl adds), drag a selected point to move the whole selection, Del deletes. Pan: right/middle drag or Space+drag.</div>
+      <h4>To a spline</h4>
+      <div class="row">control point every <input id="fitSpacing" type="number" step="0.05" min="0"> m</div>
+      <div class="hint">Each control point is the average of the recorded points in that stretch (0 = every point as is).</div>
+      <div class="row"><button id="btnGenerate" class="primary">Generate spline →</button></div>
+    </details>
+
+    <details class="box" id="panelGen" open>
+      <summary>Generate: spline</summary>
+      <div class="row seg" id="tools">
+        <button data-tool="move" title="1">Move</button>
+        <button data-tool="add" title="2">Add</button>
+        <button data-tool="delete" title="3">Delete</button>
+      </div>
+      <div class="hint">Move: drag on the empty map for a box (Shift/Ctrl adds), drag a selected point to move the whole selection. Add: click on the line to insert, elsewhere to append before the start. Pan: right/middle drag or Space+drag. Big point = start, arrow = driving direction.</div>
+      <div id="genInfo" class="info"></div>
+      <div class="row">
+        <button id="btnStart">Selected = start</button>
+        <button id="btnRevGen">Reverse direction</button>
+        <button id="btnToEdit">Edit as points</button>
+      </div>
+    </details>
+
+    <details class="box" id="panelVel" open>
+      <summary>Velocity profile</summary>
+      <div class="row">constant <input id="constV" type="number" step="0.1" min="0" value="1.0"> m/s <button id="btnConstV">Set</button> <button id="btnNoV">Remove</button></div>
+      <div class="row">limit min <input id="vMin" type="number" step="0.1" min="0" placeholder="-"> max <input id="vMax" type="number" step="0.1" min="0" placeholder="-"></div>
+      <div class="hint">In the chart: drag a knot, double-click to add, right-click to delete.</div>
+    </details>
+
+    <details class="box" id="panelSeg" open>
+      <summary>Segment velocity</summary>
+      <div id="segInfo" class="info"></div>
+      <div class="row">
+        <select id="segType">
+          <option value="constant">Constant</option>
+          <option value="ramp">Ramp (from → to)</option>
+          <option value="scale">Scale current ×</option>
+          <option value="curvature">From curvature</option>
+        </select>
+      </div>
+      <div class="row" data-seg="constant">v <input id="segV" type="number" step="0.1" min="0" value="1.0"> m/s</div>
+      <div class="row" data-seg="ramp">from <input id="segV0" type="number" step="0.1" min="0" value="1.0"> to <input id="segV1" type="number" step="0.1" min="0" value="2.0"> m/s</div>
+      <div class="row" data-seg="scale">× <input id="segK" type="number" step="0.05" min="0" value="0.8"></div>
+      <div class="hint" data-seg="curvature">Uses the settings of "Speed from curvature" in the Optimizers section, only on this stretch.</div>
+      <div class="row" title="Length before and after the segment over which the speed changes from the old profile to the new one">transition <input id="segBlend" type="number" step="0.1" min="0" value="0.5"> m</div>
+      <div class="row"><button id="btnSegApply" class="primary">Apply to segment</button></div>
+    </details>
+
+    <details class="box" id="panelOpt" open>
+      <summary>Optimizers</summary>
+      <div id="optimizers"></div>
+    </details>
+
+    <details class="box" id="boxExport" open>
+      <summary>Export CSV</summary>
+      <div class="row">file <input id="expName" type="text" value="raceline.csv"></div>
+      <div class="row" id="rowSpacing">point every <input id="expSpacing" type="number" step="0.01" min="0.01"> m</div>
+      <div class="row"><label><input id="expWithV" type="checkbox"> with velocity (x, y, v)</label></div>
+      <div id="expInfo" class="info"></div>
+      <div class="row"><button id="btnExport" class="primary">Export CSV</button></div>
+    </details>
+    <div id="msg" class="msg"></div>
+  </aside>
+</main>
+
+<input id="fileMap" type="file" webkitdirectory hidden>
+<input id="fileCsv" type="file" accept=".csv,.txt" hidden>
+<input id="fileProject" type="file" accept=".json" hidden>
+
+<script src="js/core/spline.js"></script>
+<script src="js/core/geometry.js"></script>
+<script src="js/core/profile.js"></script>
+<script src="js/core/fit.js"></script>
+<script src="js/io/mapfile.js"></script>
+<script src="js/io/csv.js"></script>
+<script src="js/model/state.js"></script>
+<script src="js/io/project.js"></script>
+<script src="js/optimizers/registry.js"></script>
+<script src="js/optimizers/speed_from_curvature.js"></script>
+<script src="js/ui/mapview.js"></script>
+<script src="js/ui/profileview.js"></script>
+<script src="js/ui/app.js"></script>
+</body>
+</html>

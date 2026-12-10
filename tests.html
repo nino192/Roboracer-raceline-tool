@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>raceline-tool tests</title>
+<style>
+  body { font: 14px/1.4 monospace; margin: 16px; }
+  #summary { font-size: 22px; font-weight: bold; margin-bottom: 10px; }
+  .pass { color: #187a2f; } .fail { color: #c0261c; }
+</style>
+<script src="js/core/spline.js"></script>
+<script src="js/core/geometry.js"></script>
+<script src="js/core/profile.js"></script>
+<script src="js/core/fit.js"></script>
+<script src="js/io/mapfile.js"></script>
+<script src="js/io/csv.js"></script>
+<script src="js/optimizers/registry.js"></script>
+<script src="js/optimizers/speed_from_curvature.js"></script>
+</head>
+<body>
+<div id="summary"></div>
+<div id="out"></div>
+<script>
+var results = [];
+function test(name, fn) {
+  try { var msg = fn(); results.push([true, name, msg || '']); }
+  catch (e) { results.push([false, name, e.message]); }
+}
+function ok(cond, msg) { if (!cond) throw new Error(msg); }
+function near(a, b, tol, what) { ok(Math.abs(a - b) <= tol, (what || '') + ' ' + a + ' vs ' + b + ' (tol ' + tol + ')'); }
+
+function circle(R, n, cx, cy) {
+  var p = [];
+  for (var i = 0; i < n; i++) p.push([(cx || 0) + R * Math.cos(2 * Math.PI * i / n), (cy || 0) + R * Math.sin(2 * Math.PI * i / n)]);
+  return p;
+}
+function rng(seed) { return function () { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }; }
+function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
+
+// ------------------------------------------------------------------ spline
+test('spline passes through its control points', function () {
+  var pts = [[0, 0], [4, 0.5], [6, 3], [3, 5], [-1, 3]], sp = RT.spline.fit(pts);
+  pts.forEach(function (p, i) { var e = RT.spline.evalSeg(sp, i, 0); near(e.x, p[0], 1e-9, 'x'); near(e.y, p[1], 1e-9, 'y'); });
+});
+test('spline is closed and C2 across the start/finish seam', function () {
+  var pts = [[0, 0], [4, 0.5], [6, 3], [3, 5], [-1, 3]], sp = RT.spline.fit(pts), n = sp.n;
+  var a = RT.spline.evalSeg(sp, n - 1, sp.h[n - 1]), b = RT.spline.evalSeg(sp, 0, 0);
+  ['x', 'y', 'dx', 'dy', 'ddx', 'ddy'].forEach(function (k) { near(a[k], b[k], 1e-9, k); });
+});
+test('spline is C2 at every inner control point', function () {
+  var pts = [[0, 0], [4, 0.5], [6, 3], [3, 5], [-1, 3]], sp = RT.spline.fit(pts);
+  for (var i = 1; i < sp.n; i++) {
+    var a = RT.spline.evalSeg(sp, i - 1, sp.h[i - 1]), b = RT.spline.evalSeg(sp, i, 0);
+    ['dx', 'dy', 'ddx', 'ddy'].forEach(function (k) { near(a[k], b[k], 1e-9, k + '@' + i); });
+  }
+});
+test('fewer than 3 distinct points -> no spline', function () {
+  ok(RT.spline.fit([[0, 0], [1, 1]]) === null, 'expected null');
+  ok(RT.spline.fit([[0, 0], [1, 1], [1, 1], [0, 0]]) === null, 'duplicates not removed');
+});
+
+// ------------------------------------------------------------------ geometry
+test('circle R=2 (24 points): curvature 1/R within 1 %, length 2*pi*R within 0.1 %', function () {
+  var d = RT.geometry.sample(RT.spline.fit(circle(2, 24)));
+  var kmin = Math.min.apply(null, d.k), kmax = Math.max.apply(null, d.k);
+  near(kmin, 0.5, 0.005, 'min curvature'); near(kmax, 0.5, 0.005, 'max curvature');
+  near(d.L, 4 * Math.PI, 4 * Math.PI * 0.001, 'length');
+  return 'curvature ' + kmin.toFixed(4) + '..' + kmax.toFixed(4) + ', L ' + d.L.toFixed(4);
+});
+test('counter-clockwise loop has positive curvature, clockwise negative', function () {
+  var ccw = RT.geometry.sample(RT.spline.fit(circle(2, 12))), cw = RT.geometry.sample(RT.spline.fit(circle(2, 12).reverse()));
+  ok(ccw.k[0] > 0 && cw.k[0] < 0, 'signs ' + ccw.k[0] + ' ' + cw.k[0]);
+});
+test('resampling at 0.05 m: constant spacing (+-1 mm), starts at point 0, no duplicate end point', function () {
+  var pts = [[0, 0], [8, 0], [10, 3], [8, 6], [0, 6], [-2, 3]], d = RT.geometry.sample(RT.spline.fit(pts));
+  var r = RT.geometry.resample(d, 0.05), dmin = 1e9, dmax = 0;
+  for (var i = 0; i < r.n; i++) {
+    var j = (i + 1) % r.n, dd = Math.hypot(r.x[j] - r.x[i], r.y[j] - r.y[i]);
+    dmin = Math.min(dmin, dd); dmax = Math.max(dmax, dd);
+  }
+  near(dmin, 0.05, 0.001, 'min spacing'); near(dmax, 0.05, 0.001, 'max spacing');
+  near(r.x[0], 0, 1e-9, 'start x'); near(r.y[0], 0, 1e-9, 'start y');
+  return r.n + ' points, spacing ' + dmin.toFixed(4) + '..' + dmax.toFixed(4) + ' m';
+});
+test('segStart: arc length at each control point', function () {
+  var d = RT.geometry.sample(RT.spline.fit(circle(2, 8)));
+  near(d.segStart[0], 0, 1e-12); near(d.segStart[4], d.L / 2, 0.01, 'half lap');
+});
+
+// ------------------------------------------------------------------ profile
+test('profile: interpolation wraps around the lap', function () {
+  var p = { knots: [[0.25, 2], [0.75, 4]], vMin: null, vMax: null };
+  near(RT.profile.evalAt(p, 0.5), 3, 1e-12, 'middle');
+  near(RT.profile.evalAt(p, 0.0), 3, 1e-12, 'wrap at 0');
+  near(RT.profile.evalAt(p, 0.9), 3.4, 1e-12, 'after last knot');
+  near(RT.profile.evalAt(p, 0.1), 2.6, 1e-12, 'before first knot');
+  ok(RT.profile.evalAt(RT.profile.empty(), 0.3) === null, 'empty profile -> null');
+  p.vMax = 3.5; near(RT.profile.evalAt(p, 0.75), 3.5, 1e-12, 'clamp');
+});
+test('profile: shift and reverse', function () {
+  var p = { knots: [[0.1, 1], [0.6, 2]] };
+  RT.profile.shift(p, 0.1); near(p.knots[0][0], 0, 1e-12); near(p.knots[1][0], 0.5, 1e-12);
+  RT.profile.reverse(p); near(p.knots[0][0], 0, 1e-12); near(p.knots[1][0], 0.5, 1e-12);
+});
+
+// ------------------------------------------------------------------ segments
+test('segment of selected points: shortest stretch containing them, also across the start', function () {
+  var d = RT.geometry.sample(RT.spline.fit(circle(2, 10))), n = 10;
+  var a = RT.geometry.arcOfPoints(d, n, [7, 3]);
+  ok(a.a === 3 && a.b === 7, 'points ' + a.a + '->' + a.b); near(a.lu, 0.4, 1e-6, 'fraction');
+  var w = RT.geometry.arcOfPoints(d, n, [9, 0, 1]);
+  ok(w.a === 9 && w.b === 1, 'across start ' + w.a + '->' + w.b); near(w.lu, 0.2, 1e-6, 'wrap fraction'); near(w.u0, 0.9, 1e-6, 'u0');
+  var m = RT.geometry.arcOfPoints(d, n, [2, 4, 5, 3]);
+  ok(m.a === 2 && m.b === 5, 'several ' + m.a + '->' + m.b);
+  ok(RT.geometry.arcOfPoints(d, n, [4]) === null, 'one point -> no segment');
+});
+test('segment velocity: new speed inside, old speed outside, linear blend in between', function () {
+  var p = { knots: [[0, 3]], vMin: null, vMax: null };
+  RT.profile.setSegment(p, 0.4, 0.2, [[0, 1], [0.2, 1]], 0.05);
+  [[0.45, 1], [0.6, 1], [0.5, 1], [0.1, 3], [0.9, 3], [0.35, 3], [0.65, 3]].forEach(function (c) { near(RT.profile.evalAt(p, c[0]), c[1], 1e-9, 'v@' + c[0]); });
+  near(RT.profile.evalAt(p, 0.375), 2, 1e-9, 'halfway through the blend');
+});
+test('segment velocity: ramp across the start/finish line', function () {
+  var p = { knots: [[0.5, 3]], vMin: null, vMax: null };
+  RT.profile.setSegment(p, 0.9, 0.2, [[0, 1], [0.2, 2]], 0.01);
+  near(RT.profile.evalAt(p, 0.9), 1, 1e-9, 'start'); near(RT.profile.evalAt(p, 0.0), 1.5, 1e-9, 'middle at u=0');
+  near(RT.profile.evalAt(p, 0.1), 2, 1e-9, 'end'); near(RT.profile.evalAt(p, 0.5), 3, 1e-9, 'outside');
+});
+test('segment velocity: segment + transitions covering the whole lap replaces everything', function () {
+  var p = { knots: [[0.1, 3], [0.6, 4]], vMin: null, vMax: null };
+  RT.profile.setSegment(p, 0, 0.95, [[0, 1], [0.95, 1]], 0.05);
+  ok(p.knots.every(function (k) { return k[1] === 1; }), JSON.stringify(p.knots));
+});
+
+// ------------------------------------------------------------------ map file
+var YAML = 'image: crta_track1.pgm\nmode: trinary\nresolution: 0.050\norigin: [-7.825, -5.454, 0]\nnegate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n';
+test('map yaml parse (crta_track1.yaml)', function () {
+  var y = RT.mapfile.parseYaml(YAML);
+  ok(y.image === 'crta_track1.pgm', 'image ' + y.image);
+  near(y.resolution, 0.05, 0); near(y.origin[0], -7.825, 0); near(y.origin[1], -5.454, 0); near(y.origin[2], 0, 0);
+  ok(y.negate === 0 && y.mode === 'trinary', 'negate/mode');
+});
+test('pixel <-> world (crta_track1: 358x365, origin [-7.825, -5.454])', function () {
+  var m = { res: 0.05, ox: -7.825, oy: -5.454, yaw: 0, w: 358, h: 365 };
+  var bl = RT.mapfile.pixelToWorld(m, 0, 365); near(bl[0], -7.825, 1e-9); near(bl[1], -5.454, 1e-9);
+  var tr = RT.mapfile.pixelToWorld(m, 358, 0); near(tr[0], -7.825 + 17.9, 1e-9); near(tr[1], -5.454 + 18.25, 1e-9);
+  m.yaw = 0.3;
+  var w = RT.mapfile.pixelToWorld(m, 123.4, 56.7), p = RT.mapfile.worldToPixel(m, w[0], w[1]);
+  near(p[0], 123.4, 1e-9, 'round trip px'); near(p[1], 56.7, 1e-9, 'round trip py');
+  var T = RT.mapfile.imageTransform(m), X = T[0] * 123.4 + T[2] * 56.7 + T[4], Y = T[1] * 123.4 + T[3] * 56.7 + T[5];
+  near(X, w[0], 1e-9, 'canvas transform x'); near(Y, w[1], 1e-9, 'canvas transform y');
+});
+test('PGM P5 (with comment) and P2', function () {
+  var head = 'P5\n# made by test\n3 2\n255\n', bytes = new Uint8Array(head.length + 6);
+  for (var i = 0; i < head.length; i++) bytes[i] = head.charCodeAt(i);
+  bytes.set([0, 100, 205, 254, 255, 10], head.length);
+  var a = RT.mapfile.parsePGM(bytes.buffer);
+  ok(a.width === 3 && a.height === 2, 'size'); ok(a.gray.join() === '0,100,205,254,255,10', 'P5 data ' + a.gray.join());
+  var b = RT.mapfile.parsePGM(new TextEncoder().encode('P2\n2 2\n15\n0 15\n5 10\n').buffer);
+  ok(b.gray.join() === '0,255,85,170', 'P2 data ' + b.gray.join());
+});
+
+// ------------------------------------------------------------------ csv
+test('CSV import: waypoint_generator file (blank first line, x,y)', function () {
+  var r = RT.csv.parse('\n0.983977, 1.0437\n0.982126, 0.988354\n');
+  ok(r.length === 2 && r[0][2] === null, 'rows ' + JSON.stringify(r));
+});
+test('CSV import: x,y,v; v dropped unless every row has it; header skipped', function () {
+  var r = RT.csv.parse('x, y, v\n1, 2, 3.5\n4, 5, 6\n'); ok(r.length === 2 && r[1][2] === 6, JSON.stringify(r));
+  var m = RT.csv.parse('1, 2, 3\n4, 5\n'); ok(m[0][2] === null && m[1][2] === null, JSON.stringify(m));
+});
+test('CSV export: x, y and x, y, v', function () {
+  ok(RT.csv.format([[1, 2, 3]], false) === '1.0000, 2.0000\n', 'x,y');
+  ok(RT.csv.format([[1, 2, 3]], true) === '1.0000, 2.0000, 3.000\n', 'x,y,v');
+  ok(RT.csv.format([[1, 2, null]], true) === '1.0000, 2.0000\n', 'no v');
+});
+
+// ------------------------------------------------------------------ fit (Edit -> Generate)
+function fakeRecording() {   // drive in, 1.6 laps of an ellipse 5 x 3 m, stop; 2 cm noise; points >= 5 cm apart
+  var r = rng(7), pts = [], i, t;
+  for (i = 0; i < 40; i++) pts.push([-9 + 3.98 * i / 39, -3 + 2.8 * i / 39]);
+  for (i = 0; i < 800; i++) { t = Math.PI + 1.6 * 2 * Math.PI * i / 799; pts.push([5 * Math.cos(t), 3 * Math.sin(t)]); }
+  var out = [];
+  pts.forEach(function (p) {
+    var q = [p[0] + 0.02 * gauss(r), p[1] + 0.02 * gauss(r), null], last = out[out.length - 1];
+    if (!last || Math.hypot(q[0] - last[0], q[1] - last[1]) > 0.05) out.push(q);
+  });
+  return out;
+}
+test('first lap: drops the drive-in and the second lap', function () {
+  var raw = fakeRecording(), lap = RT.fit.firstLap(raw, 0.3, 5);
+  ok(lap, 'no lap found');
+  ok(lap.start >= 30 && lap.start <= 45, 'start ' + lap.start);
+  var kept = raw.slice(lap.start, lap.end), L = RT.geometry.polylineLength(kept);
+  ok(L > 24 && L < 32, 'lap length ' + L);
+  return 'kept ' + kept.length + ' of ' + raw.length + ' points, ' + L.toFixed(1) + ' m';
+});
+test('control points = 0.5 m averages -> spline within 3 cm of the true ellipse', function () {
+  var raw = fakeRecording(), lap = RT.fit.firstLap(raw, 0.3, 5), kept = raw.slice(lap.start, lap.end);
+  var cp = RT.fit.controlPoints(kept, 0.5), d = RT.geometry.sample(RT.spline.fit(cp.points));
+  var worst = 0;
+  for (var i = 0; i < d.x.length; i++) worst = Math.max(worst, Math.abs(Math.hypot(d.x[i] / 5, d.y[i] / 3) - 1) * 3);
+  ok(worst < 0.03, 'max radial error ' + worst);
+  return cp.points.length + ' control points, max error ~' + (worst * 100).toFixed(1) + ' cm, L ' + d.L.toFixed(2) + ' m (true ~25.5)';
+});
+test('control points with spacing 0 = every point; closing duplicates dropped', function () {
+  var raw = circle(2, 10).map(function (p) { return [p[0], p[1], 1]; });
+  raw.push([2, 0, 1]);
+  var cp = RT.fit.controlPoints(raw, 0);
+  ok(cp.points.length === 10, 'count ' + cp.points.length); ok(cp.v[0] === 1, 'v kept');
+});
+
+// ------------------------------------------------------------------ optimizers
+test('speed from curvature on a circle R=2: v = sqrt(a_lat R), capped by v_max', function () {
+  var d = RT.geometry.sample(RT.spline.fit(circle(2, 24))), proj = { points: circle(2, 24), profile: RT.profile.empty() };
+  var base = { v_max: 10, v_min: 0.5, a_lat: 4, a_acc: 3, a_dec: 4, knot_spacing: 0.25 };
+  var r = RT.optimizers.run('speed_from_curvature', proj, d, base);
+  r.profile.knots.forEach(function (k) { near(k[1], Math.sqrt(8), 0.03, 'v'); });
+  r = RT.optimizers.run('speed_from_curvature', proj, d, Object.assign({}, base, { v_max: 2 }));
+  r.profile.knots.forEach(function (k) { near(k[1], 2, 1e-9, 'capped v'); });
+});
+test('speed from curvature: acceleration / braking limits hold around the lap', function () {
+  var pts = [[0, 0], [10, 0], [12, 2], [10, 4], [0, 4], [-2, 2]], d = RT.geometry.sample(RT.spline.fit(pts));
+  var p = { v_max: 8, v_min: 0, a_lat: 4, a_acc: 2, a_dec: 3, knot_spacing: 0.05 };
+  var K = RT.optimizers.run('speed_from_curvature', { points: pts, profile: RT.profile.empty() }, d, p).profile.knots;
+  var n = K.length, ds = d.L / n, worstA = 0, worstD = 0;
+  for (var i = 0; i < n; i++) {
+    var a = K[i][1], b = K[(i + 1) % n][1], acc = (b * b - a * a) / (2 * ds);
+    worstA = Math.max(worstA, acc); worstD = Math.max(worstD, -acc);
+  }
+  ok(worstA <= 2 + 1e-6, 'acceleration ' + worstA); ok(worstD <= 3 + 1e-6, 'braking ' + worstD);
+  var vs = K.map(function (k) { return k[1]; });
+  return 'v ' + Math.min.apply(null, vs).toFixed(2) + '..' + Math.max.apply(null, vs).toFixed(2) + ' m/s';
+});
+test('speed from curvature summary: circle R=2 is all corner-limited, lap time = L / v', function () {
+  var d = RT.geometry.sample(RT.spline.fit(circle(2, 24)));
+  var r = RT.optimizers.run('speed_from_curvature', { points: circle(2, 24), profile: RT.profile.empty() }, d,
+    { v_max: 10, v_min: 0.5, a_lat: 4, a_acc: 3, a_dec: 4, knot_spacing: 0.25 });
+  ok(/corners 100 %/.test(r.summary), r.summary);
+  var t = parseFloat(r.summary.match(/lap time ≈ ([\d.]+)/)[1]);
+  near(t, d.L / Math.sqrt(8), 0.05, 'lap time');
+  return r.summary.split('\n')[0];
+});
+test('speed from curvature summary: shares add up to 100 %, top speed on a long straight', function () {
+  var pts = [[0, 0], [10, 0], [12, 2], [10, 4], [0, 4], [-2, 2]], d = RT.geometry.sample(RT.spline.fit(pts));
+  var r = RT.optimizers.run('speed_from_curvature', { points: pts, profile: RT.profile.empty() }, d,
+    { v_max: 3, v_min: 0, a_lat: 4, a_acc: 2, a_dec: 3, knot_spacing: 0.25 });
+  var sh = r.summary.split('\n')[1].match(/\d+ %/g).map(function (x) { return parseInt(x, 10); });
+  var sum = sh.reduce(function (a, b) { return a + b; }, 0);
+  ok(sum >= 98 && sum <= 102, 'sum ' + sum + ' in ' + r.summary);
+  ok(sh[0] > 20, 'top speed share ' + sh[0]);
+  return r.summary.split('\n')[1];
+});
+
+// ------------------------------------------------------------------ report
+var failed = results.filter(function (r) { return !r[0]; }).length;
+document.getElementById('summary').innerHTML = failed
+  ? '<span class="fail">FAIL ' + failed + ' of ' + results.length + '</span>'
+  : '<span class="pass">PASS ' + results.length + ' of ' + results.length + '</span>';
+document.title = (failed ? 'FAIL ' : 'PASS ') + (results.length - failed) + '/' + results.length;
+document.getElementById('out').innerHTML = results.map(function (r) {
+  return '<div class="' + (r[0] ? 'pass' : 'fail') + '">' + (r[0] ? 'ok   ' : 'FAIL ') + r[1] + (r[2] ? ' — ' + r[2] : '') + '</div>';
+}).join('');
+</script>
+</body>
+</html>
