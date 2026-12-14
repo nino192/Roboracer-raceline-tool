@@ -80,3 +80,8 @@ Developing the tool (architecture, plugins, tests): see `CLAUDE.md`.
   into the tool, so existing Python code (numpy / scipy, e.g. a minimum-curvature solver) can be used directly.
   Not implemented yet; today an external script can edit a saved project `.json` and open it again.
 - **A standalone app.** Package the tool as a desktop application instead of a page opened in the browser.
+
+## License
+
+Copyright (C) 2026 nino192. Free software under the GNU General Public License, version 3 or (at your option) any
+later version; it comes with no warranty. Full text: [LICENSE](LICENSE).
